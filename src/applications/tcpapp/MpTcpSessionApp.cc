@@ -14,6 +14,7 @@
 // 
 
 #include "MpTcpSessionApp.h"
+#include "../../transportlayer/tcp/MpTcp.h"
 
 #include "inet/networklayer/common/L3AddressResolver.h"
 #include "inet/transportlayer/contract/tcp/TcpSocket.h"
@@ -32,6 +33,9 @@ void MpTcpSessionApp::initialize(int stage)
     if (stage == INITSTAGE_LOCAL) {
         numOfFlows = par("numberOfSubflows");
         portNumber = 1000;
+        keepBacklogged = par("keepBacklogged");
+        if (keepBacklogged && (sendBytes <= 0 || sendBytes > INT32_MAX))
+            throw cRuntimeError("keepBacklogged needs a positive sendBytes below 2 GiB");
     }
 }
 
@@ -143,6 +147,26 @@ void MpTcpSessionApp::handleMessageWhenUp(cMessage *msg)
 
 void MpTcpSessionApp::sendData()
 {
+    if (keepBacklogged) {
+        auto *transport = check_and_cast<tcp::MpTcp *>(getParentModule()->getSubmodule("tcp"));
+        auto *connection = transport->getMetaConnection(socket.getSocketId());
+        if (!connection)
+            return;
+        const auto queued = connection->getSendQueue()->getBytesAvailable(connection->getState()->snd_una);
+        if (queued < sendBytes)
+            sendPacket(createDataPacket(sendBytes - queued));
+
+        // Keep reads of the meta queue infrequent compared to packet transmission.
+        const auto next = simTime() + SimTime(10, SIMTIME_MS);
+        if (tClose >= SIMTIME_ZERO && tClose <= next) {
+            timeoutMsg->setKind(MSGKIND_CLOSE);
+            scheduleAt(std::max(tClose, simTime()), timeoutMsg);
+        }
+        else
+            scheduleAt(next, timeoutMsg);
+        return;
+    }
+
     long numBytes = commands[commandIndex].numBytes;
     EV_INFO << "sending data with " << numBytes << " bytes\n";
     sendPacket(createDataPacket(numBytes));
@@ -174,7 +198,10 @@ void MpTcpSessionApp::handleTimer(cMessage *msg)
             break;
 
         case MSGKIND_CLOSE:
-            close();
+            if (par("abortAtClose").boolValue())
+                socket.abort();
+            else
+                close();
             break;
 
         default:

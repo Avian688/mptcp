@@ -21,6 +21,7 @@ simple MpTcp extends TcpPaced
 {
     parameters:
         bool subflowInterfaceBinding = default(true); // false: share the meta address and let IP select logical paths
+        bool independentAppConnections = default(false); // Each application socket owns its own meta connection.
         @class("inet::tcp::MpTcp");
         string subflowRemoteAddresses = default("");
         int sendQueueLimit @unit(B) = default(4MiB);

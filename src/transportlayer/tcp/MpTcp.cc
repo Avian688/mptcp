@@ -48,7 +48,7 @@ void MpTcp::handleUpperCommand(cMessage *msg)
     TcpConnection *conn = findConnForApp(socketId);
 
     if (!conn) {
-        if(!baseConnectionStarted){
+        if (!baseConnectionStarted || par("independentAppConnections").boolValue()) {
             conn = createConnection(socketId); //Creating Meta Socket
         }
         else{
@@ -152,7 +152,12 @@ SubflowConnection* MpTcp::createManagedSubflowConnection(MpTcpConnection *metaCo
 
 MpTcpConnection* MpTcp::getMetaConnection()
 {
- return check_and_cast<MpTcpConnection*>(tcpAppConnMap[mainSocketId]);
+    return getMetaConnection(mainSocketId);
+}
+
+MpTcpConnection* MpTcp::getMetaConnection(int socketId)
+{
+    return dynamic_cast<MpTcpConnection *>(findConnForApp(socketId));
 }
 
 }

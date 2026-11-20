@@ -36,6 +36,7 @@ class MpTcpSessionApp : public TcpGoodputSessionApp
 protected:
     int numOfFlows;
     int portNumber;
+    bool keepBacklogged = false;
 
     SocketMap socketMap;
     typedef std::set<MpTcpSessionThreadBase *> ThreadSet;

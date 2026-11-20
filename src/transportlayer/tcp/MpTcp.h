@@ -29,6 +29,7 @@ public:
     virtual ~MpTcp();
 
     virtual MpTcpConnection* getMetaConnection();
+    MpTcpConnection* getMetaConnection(int socketId);
 
     virtual SubflowConnection* createManagedSubflowConnection(MpTcpConnection *metaConn, bool isMaster);
 

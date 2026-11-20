@@ -22,5 +22,6 @@ simple MpTcpSessionApp extends TcpGoodputSessionApp
     parameters:
         @class("inet::MpTcpSessionApp");
 
-         int numberOfSubflows = default(2);
+        int numberOfSubflows = default(2);
+        bool keepBacklogged = default(false); // Refill up to sendBytes while the connection is open.
 }
