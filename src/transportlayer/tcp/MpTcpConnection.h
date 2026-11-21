@@ -120,9 +120,6 @@ class MpTcpConnection : public MpTcpConnectionBase
 
     virtual bool nextUnsentSeg(uint32_t& seqNum);
 
-    /** Finish assigning a just-scheduled DSN before starting a deferred close. */
-    virtual void notifyDataScheduled();
-
     /** Stop meta-level timers before the transport removes this connection group. */
     virtual void prepareForRemoval();
 
@@ -172,6 +169,7 @@ class MpTcpConnection : public MpTcpConnectionBase
     MpTcpFlowScheduler flowScheduler;
     cMessage *metaRexmitTimer = nullptr;
     cMessage *metaRemovalTimer = nullptr;
+    cMessage *metaCloseTimer = nullptr;
     bool metaRetransmissionPending = false;
     bool teardownInProgress = false;
     bool issuingSubflowClose = false;
@@ -196,6 +194,7 @@ class MpTcpConnection : public MpTcpConnectionBase
 
     virtual void scheduleMetaRemoval();
 
+    bool canCloseSubflows() const;
     virtual void startSubflowClose();
 
     virtual SubflowConnection *findSubflowForDsn(uint32_t dsn) const;

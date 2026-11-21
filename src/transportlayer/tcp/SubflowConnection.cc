@@ -744,7 +744,7 @@ void SubflowConnection::sendEstabIndicationToApp()
 
 bool SubflowConnection::enqueueDataFromMeta(uint32_t bytes)
 {
-    if (metaConn == nullptr)
+    if (metaConn == nullptr || state->send_fin)
         return false;
 
     if (metaConn->hasPendingMetaRetransmission())
@@ -882,7 +882,7 @@ uint32_t SubflowConnection::getDefaultSchedulerWriteLimit() const
 
 bool SubflowConnection::isTransportActiveForScheduler() const
 {
-    if (state == nullptr || sendQueue == nullptr ||
+    if (state == nullptr || sendQueue == nullptr || state->send_fin ||
             dynamic_cast<TcpPacedFamily *>(tcpAlgorithm) == nullptr)
         return false;
 
@@ -980,6 +980,7 @@ void SubflowConnection::enqueueScheduledData(uint32_t bytes)
 
     ASSERT(metaConn != nullptr);
     ASSERT(sendQueue != nullptr);
+    ASSERT(!state->send_fin);
 
     verifySendQueueAssignment(bytes, "scheduled/failover");
     const uint32_t subflowSeqStart = sendQueue->getBufferEndSeq();
@@ -996,7 +997,6 @@ void SubflowConnection::enqueueScheduledData(uint32_t bytes)
     ASSERT(msg != nullptr);
     sendQueue->enqueueAppData(msg);
     emit(subflowSendQueueBytesSignal, static_cast<unsigned long>(getSchedulerUnsentBytes()));
-    metaConn->notifyDataScheduled();
 }
 
 bool SubflowConnection::enqueueRetransmissionData(uint32_t dsnStart, uint32_t bytes,

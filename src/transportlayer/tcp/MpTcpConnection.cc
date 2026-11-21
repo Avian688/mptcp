@@ -50,12 +50,20 @@ MpTcpConnection::~MpTcpConnection() {
     if (metaRemovalTimer != nullptr && metaRemovalTimer->isScheduled())
         cancelEvent(metaRemovalTimer);
     delete metaRemovalTimer;
+    cancelAndDelete(metaCloseTimer);
 }
 
 bool MpTcpConnection::processTimer(cMessage *msg)
 {
     if (msg == metaRemovalTimer)
         return false;
+
+    if (msg == metaCloseTimer) {
+        if (!canCloseSubflows())
+            return true;
+        startSubflowClose();
+        return performStateTransition(TCP_E_CLOSE);
+    }
 
     if (msg == metaRexmitTimer) {
         processMetaRexmitTimer();
@@ -607,11 +615,13 @@ void MpTcpConnection::process_CLOSE(TcpEventCode& event, TcpCommand *tcpCommand,
         case TCP_S_CLOSE_WAIT:
             state->send_fin = true;
             state->snd_fin_seq = sendQueue->getBufferEndSeq();
-            if (state->snd_max == state->snd_fin_seq)
+            if (canCloseSubflows())
                 startSubflowClose();
             else {
-                EV_DETAIL << "Deferring MPTCP close until all meta-level data has been assigned to subflows\n";
+                EV_DETAIL << "Deferring MPTCP close until all payload is acknowledged at data level\n";
                 event = TCP_E_IGNORE;
+                // The close request allows the scheduler to assign a final short segment.
+                packetScheduler->pushPendingData(state->snd_mss);
             }
             break;
 
@@ -630,6 +640,18 @@ void MpTcpConnection::process_ABORT(TcpEventCode& event, TcpCommand *tcpCommand,
     // command closes it, MpTcp removes its subflows as one connection group.
     delete tcpCommand;
     delete msg;
+}
+
+bool MpTcpConnection::canCloseSubflows() const
+{
+    if (!state->send_fin || teardownInProgress || subflowCloseStarted || fsm.getState() == TCP_S_CLOSED)
+        return false;
+
+    // Keep the TCP write queues open for reinjection until DATA_ACKs have
+    // retired all meta payload. The empty-queue check also covers a side
+    // that never sent data and has no payload ACK to wait for.
+    return sendQueue->getBufferStartSeq() == state->snd_fin_seq &&
+            sendQueue->getBufferEndSeq() == state->snd_fin_seq;
 }
 
 void MpTcpConnection::startSubflowClose()
@@ -706,19 +728,6 @@ bool MpTcpConnection::nextUnsentSeg(uint32_t& seqNum)
     return true;
 }
 
-void MpTcpConnection::notifyDataScheduled()
-{
-    Enter_Method_Silent("notifyDataScheduled");
-
-    if (state == nullptr || sendQueue == nullptr || !state->send_fin || subflowCloseStarted ||
-            state->snd_max != sendQueue->getBufferEndSeq())
-        return;
-
-    startSubflowClose();
-    if (!performStateTransition(TCP_E_CLOSE))
-        scheduleMetaRemoval();
-}
-
 void MpTcpConnection::prepareForRemoval()
 {
     Enter_Method_Silent("prepareForRemoval");
@@ -728,6 +737,8 @@ void MpTcpConnection::prepareForRemoval()
 
     teardownInProgress = true;
     cancelMetaRexmitTimer();
+    if (metaCloseTimer != nullptr && metaCloseTimer->isScheduled())
+        cancelEvent(metaCloseTimer);
     flowScheduler.cancelPendingSubflowCreations();
 }
 
@@ -2007,6 +2018,15 @@ void MpTcpConnection::receivedUpTo(uint32_t toSeqNo)
             emit(dupAcksSignal, state->dupacks);
         }
 
+    }
+
+    if (seqLE(ackNo, state->snd_max) && canCloseSubflows()) {
+        // Finish after the subflow has processed this packet and its FSM event.
+        if (metaCloseTimer == nullptr)
+            metaCloseTimer = new cMessage("MPTCP-META-CLOSE");
+        if (!metaCloseTimer->isScheduled())
+            scheduleAt(simTime(), metaCloseTimer);
+        return;
     }
 
     // Linux checks for pending MPTCP data whenever a valid DATA_ACK leaves
