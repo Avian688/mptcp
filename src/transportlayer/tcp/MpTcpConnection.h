@@ -89,6 +89,8 @@ class MpTcpConnection : public MpTcpConnectionBase
 
     virtual bool canSchedulePartialSegment(uint32_t bytes) const;
 
+    Packet *takeScheduledData(uint32_t bytes, uint32_t& dsnStart);
+
     virtual Packet *createDataPacket(uint32_t dsnStart, uint32_t bytes) const;
 
     virtual bool hasPendingMetaRetransmission() const { return metaRetransmissionPending; }
@@ -196,6 +198,7 @@ class MpTcpConnection : public MpTcpConnectionBase
 
     bool canCloseSubflows() const;
     virtual void startSubflowClose();
+    void closeSubflows(SubflowConnection *exceptSubflow = nullptr);
 
     virtual SubflowConnection *findSubflowForDsn(uint32_t dsn) const;
 

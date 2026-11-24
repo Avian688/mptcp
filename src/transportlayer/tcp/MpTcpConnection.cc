@@ -233,7 +233,7 @@ void MpTcpConnection::subflowStateChange(SubflowConnection *subflowConn, const T
     }
 
     if (subflowConn != nullptr && subflowConn->getIsMaster() && newState == TCP_S_CLOSED)
-        flowScheduler.closeAllSubflows(subflowConn);
+        closeSubflows(subflowConn);
 
     if (subflowConn != nullptr && !subflowConn->getIsMaster() && oldState != TCP_S_CLOSED && newState == TCP_S_CLOSED)
         retransmitOutstandingSubflowData(subflowConn);
@@ -660,9 +660,15 @@ void MpTcpConnection::startSubflowClose()
         return;
 
     subflowCloseStarted = true;
+    closeSubflows();
+}
+
+void MpTcpConnection::closeSubflows(SubflowConnection *exceptSubflow)
+{
+    // Closing a sibling can synchronously call back into subflowStateChange().
     issuingSubflowClose = true;
     try {
-        flowScheduler.closeAllSubflows();
+        flowScheduler.closeAllSubflows(exceptSubflow);
     }
     catch (...) {
         issuingSubflowClose = false;
@@ -705,6 +711,9 @@ uint32_t MpTcpConnection::sendSegment(uint32_t bytes)
 
 uint32_t MpTcpConnection::getSegment(uint32_t bytes)
 {
+    if (teardownInProgress || issuingSubflowClose || fsm.getState() == TCP_S_CLOSED)
+        return 0;
+
     // Failover is retransmission of admitted data, so it must work with a
     // full meta send buffer/window and after application sending is stopped.
     if (getPendingRecoveryBytes() > 0)
@@ -772,8 +781,11 @@ void MpTcpConnection::requeueOutstandingData()
     // the head of the entire data-level retransmit queue, including bytes
     // still waiting in a subflow's TCP write queue. Keep a separate cursor
     // here because INET uses snd_max/snd_nxt for ACK validation and budgets.
-    recoveryDsn = state->snd_una;
-    recoveryEndDsn = state->snd_max;
+    // Only bytes still retained in the payload queue can be reassigned.
+    const uint32_t queueStart = sendQueue->getBufferStartSeq();
+    const uint32_t queueEnd = sendQueue->getBufferEndSeq();
+    recoveryDsn = seqLess(state->snd_una, queueStart) ? queueStart : state->snd_una;
+    recoveryEndDsn = seqGreater(state->snd_max, queueEnd) ? queueEnd : state->snd_max;
     if (state->send_fin && seqGreater(recoveryEndDsn, state->snd_fin_seq))
         recoveryEndDsn = state->snd_fin_seq;
     if (!seqLess(recoveryDsn, recoveryEndDsn))
@@ -818,6 +830,23 @@ bool MpTcpConnection::canSchedulePartialSegment(uint32_t bytes) const
 
     return bytes > 0 && state != nullptr && sendQueue != nullptr && state->send_fin &&
             state->snd_max + bytes == sendQueue->getBufferEndSeq();
+}
+
+Packet *MpTcpConnection::takeScheduledData(uint32_t bytes, uint32_t& dsnStart)
+{
+    if (state == nullptr || sendQueue == nullptr)
+        throw cRuntimeError(this, "Cannot assign MPTCP payload before the meta send queue is initialized");
+
+    const uint32_t recoveryBytes = getPendingRecoveryBytes();
+    dsnStart = recoveryBytes > 0 ? recoveryDsn : state->snd_nxt;
+    std::unique_ptr<Packet> packet(createDataPacket(dsnStart, bytes));
+    if (!packet || (recoveryBytes > 0 && bytes > recoveryBytes))
+        throw cRuntimeError(this, "Cannot assign %u MPTCP payload bytes at DSN %u from queue [%u, %u) (pending recovery: %u bytes)",
+                bytes, dsnStart, sendQueue->getBufferStartSeq(), sendQueue->getBufferEndSeq(), recoveryBytes);
+
+    // Commit the DSN cursor only after copying the retained payload succeeds.
+    sendSegment(bytes);
+    return packet.release();
 }
 
 Packet *MpTcpConnection::createDataPacket(uint32_t dsnStart, uint32_t bytes) const
@@ -877,7 +906,8 @@ SubflowConnection *MpTcpConnection::dispatchPendingMetaRetransmission(SubflowCon
 {
     Enter_Method_Silent("dispatchPendingMetaRetransmission");
 
-    if (!metaRetransmissionPending || state == nullptr || sendQueue == nullptr || bytes == 0)
+    if (!metaRetransmissionPending || state == nullptr || sendQueue == nullptr || bytes == 0 ||
+            teardownInProgress || issuingSubflowClose || fsm.getState() == TCP_S_CLOSED)
         return nullptr;
 
     const uint32_t dsn = seqLess(pendingMetaRetransmitDsn, state->snd_una) ?

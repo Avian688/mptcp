@@ -984,17 +984,14 @@ void SubflowConnection::enqueueScheduledData(uint32_t bytes)
 
     verifySendQueueAssignment(bytes, "scheduled/failover");
     const uint32_t subflowSeqStart = sendQueue->getBufferEndSeq();
-    const uint32_t dsnStart = metaConn->sendSegment(bytes);
+    uint32_t dsnStart;
+    Packet *msg = metaConn->takeScheduledData(bytes, dsnStart);
 
     DsnMapping mapping;
     mapping.dsnStart = dsnStart;
     mapping.dsnEnd = dsnStart + bytes;
     pendingDsnMapping[subflowSeqStart] = mapping;
 
-    // This may be an old DSN being reassigned after failover. Copy its
-    // retained payload, just as the explicit reinjection path does.
-    Packet *msg = metaConn->createDataPacket(dsnStart, bytes);
-    ASSERT(msg != nullptr);
     sendQueue->enqueueAppData(msg);
     emit(subflowSendQueueBytesSignal, static_cast<unsigned long>(getSchedulerUnsentBytes()));
 }
