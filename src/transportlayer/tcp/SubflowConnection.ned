@@ -32,6 +32,9 @@ simple SubflowConnection extends TcpPacedConnection
         @signal[oliaEpsilon];
         @signal[baliaAi];
         @signal[baliaMd];
+        @signal[wVegasAlpha](type=double);
+        @signal[wVegasDiff](type=double);
+        @signal[wVegasQueueBackoff](type=bool);
         
         @signal[roundCount];
         @signal[recover];
@@ -60,6 +63,9 @@ simple SubflowConnection extends TcpPacedConnection
         @statistic[oliaEpsilon](record=vector; interpolationmode=sample-hold);
         @statistic[baliaAi](record=vector; interpolationmode=sample-hold);
         @statistic[baliaMd](record=vector; interpolationmode=sample-hold);
+        @statistic[wVegasAlpha](record=vector; interpolationmode=sample-hold);
+        @statistic[wVegasDiff](record=vector; interpolationmode=sample-hold);
+        @statistic[wVegasQueueBackoff](source=count(wVegasQueueBackoff); record=last,vector; interpolationmode=sample-hold);
         @statistic[recover](record=vector; interpolationmode=sample-hold);
         @statistic[lossRecovery](record=vector; interpolationmode=sample-hold);
         @statistic[highRxt](record=vector; interpolationmode=sample-hold);

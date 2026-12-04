@@ -1,5 +1,5 @@
 ../out/clang-release/src/transportlayer/tcp/SubflowConnection.o: \
-  /Library/Developer/CommandLineTools/SDKs/MacOSX27.sdk/SDKSettings.json \
+  /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/SDKSettings.json \
   transportlayer/tcp/SubflowConnection.cc \
   transportlayer/tcp/SubflowConnection.h \
   ../../inet4.5/src/inet/common/INETUtils.h \
@@ -121,7 +121,7 @@
   ../../inet4.5/src/inet/common/socket/SocketTag_m.h \
   ../../inet4.5/src/inet/common/packet/Message.h \
   ../../inet4.5/src/inet/linklayer/common/InterfaceTag_m.h
-/Library/Developer/CommandLineTools/SDKs/MacOSX27.sdk/SDKSettings.json:
+/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/SDKSettings.json:
 transportlayer/tcp/SubflowConnection.h:
 ../../inet4.5/src/inet/common/INETUtils.h:
 ../../inet4.5/src/inet/common/INETDefs.h:

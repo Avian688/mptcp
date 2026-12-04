@@ -41,7 +41,8 @@ void MpTcpConnectionBase::initConnection(TcpOpenCommand *openCmd)
         tcpAlgorithmClass = configuredAlgorithm;
 
     if (tcpAlgorithmClass == "MpTcpMetaCubic" && !this->isMeta()) {
-        tcpAlgorithmClass = "MpTcpSubflowCubic";
+        const char *subflowAlgorithm = tcpMain->par("subflowAlgorithmClass").stringValue();
+        tcpAlgorithmClass = opp_isempty(subflowAlgorithm) ? "MpTcpSubflowCubic" : subflowAlgorithm;
     }
     else if (tcpAlgorithmClass == "MpTcpLia" && this->isMeta()) {
         tcpAlgorithmClass = "MpTcpMetaCubic";
@@ -50,6 +51,9 @@ void MpTcpConnectionBase::initConnection(TcpOpenCommand *openCmd)
         tcpAlgorithmClass = "MpTcpMetaCubic";
     }
     else if (tcpAlgorithmClass == "MpTcpBalia" && this->isMeta()) {
+        tcpAlgorithmClass = "MpTcpMetaCubic";
+    }
+    else if (tcpAlgorithmClass == "MpTcpWVegas" && this->isMeta()) {
         tcpAlgorithmClass = "MpTcpMetaCubic";
     }
     else if (tcpAlgorithmClass == "MpTcpReno" && this->isMeta()) {

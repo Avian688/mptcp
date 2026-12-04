@@ -1,5 +1,5 @@
 ../out/clang-release/src/applications/tcpapp/MpTcpSinkApp.o: \
-  /Library/Developer/CommandLineTools/SDKs/MacOSX27.sdk/SDKSettings.json \
+  /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/SDKSettings.json \
   applications/tcpapp/MpTcpSinkApp.cc \
   ../../inet4.5/src/inet/common/stlutils.h \
   ../../inet4.5/src/inet/common/INETDefs.h \
@@ -71,7 +71,7 @@
   ../../inet4.5/src/inet/queueing/base/PacketProcessorBase.h \
   ../../inet4.5/src/inet/queueing/contract/IPacketProcessor.h \
   ../../inet4.5/src/inet/queueing/contract/IPassivePacketSink.h
-/Library/Developer/CommandLineTools/SDKs/MacOSX27.sdk/SDKSettings.json:
+/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/SDKSettings.json:
 ../../inet4.5/src/inet/common/stlutils.h:
 ../../inet4.5/src/inet/common/INETDefs.h:
 ../../inet4.5/src/inet/common/precompiled_release.h:

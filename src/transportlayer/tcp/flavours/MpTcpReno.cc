@@ -69,6 +69,16 @@ void MpTcpReno::increaseCongestionWindow()
     }
 }
 
+void MpTcpReno::adjustCongestionWindowOnAck(bool cwndLimited)
+{
+    if (cwndLimited) {
+        if (state->snd_cwnd < state->ssthresh)
+            state->snd_cwnd += state->snd_mss;
+        else
+            increaseCongestionWindow();
+    }
+}
+
 void MpTcpReno::recalculateSlowStartThreshold()
 {
     if (state->snd_mss == 0)
@@ -232,12 +242,7 @@ void MpTcpReno::receivedDataAck(uint32_t firstSeqAcked)
 
     const bool cwndLimited = isConnectionCwndLimited();
     conn->emit(cwndLimitedSignal, cwndLimited);
-    if (cwndLimited) {
-        if (state->snd_cwnd < state->ssthresh)
-            state->snd_cwnd += state->snd_mss;
-        else
-            increaseCongestionWindow();
-    }
+    adjustCongestionWindowOnAck(cwndLimited);
 
     conn->emit(cwndSignal, state->snd_cwnd);
     conn->emit(ssthreshSignal, state->ssthresh);

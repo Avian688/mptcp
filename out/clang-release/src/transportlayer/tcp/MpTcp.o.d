@@ -1,5 +1,5 @@
 ../out/clang-release/src/transportlayer/tcp/MpTcp.o: \
-  /Library/Developer/CommandLineTools/SDKs/MacOSX27.sdk/SDKSettings.json \
+  /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/SDKSettings.json \
   transportlayer/tcp/MpTcp.cc \
   ../../inet4.5/src/inet/common/socket/SocketTag_m.h \
   /Users/av288/omnetpp-6.4.0/include/omnetpp.h \
@@ -125,7 +125,7 @@
   transportlayer/tcp/MpTcpPacketScheduler.h \
   transportlayer/tcp/SubflowConnection.h \
   transportlayer/tcp/../../common/DataSequenceNumberTag_m.h
-/Library/Developer/CommandLineTools/SDKs/MacOSX27.sdk/SDKSettings.json:
+/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/SDKSettings.json:
 ../../inet4.5/src/inet/common/socket/SocketTag_m.h:
 /Users/av288/omnetpp-6.4.0/include/omnetpp.h:
 ../../inet4.5/src/inet/common/INETDefs_m.h:

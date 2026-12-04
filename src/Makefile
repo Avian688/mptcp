@@ -44,6 +44,7 @@ OBJS = \
     $O/transportlayer/tcp/flavours/MpTcpOlia.o \
     $O/transportlayer/tcp/flavours/MpTcpReno.o \
     $O/transportlayer/tcp/flavours/MpTcpSubflowCubic.o \
+    $O/transportlayer/tcp/flavours/MpTcpWVegas.o \
     $O/common/DataSequenceNumberTag_m.o \
     $O/transportlayer/tcp/TcpOpenSubflowCommand_m.o \
     $O/transportlayer/tcp/flavours/MpTcpCubicState_m.o

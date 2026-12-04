@@ -1,5 +1,5 @@
 ../out/clang-release/src/transportlayer/tcp/MpTcpConnection.o: \
-  /Library/Developer/CommandLineTools/SDKs/MacOSX27.sdk/SDKSettings.json \
+  /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/SDKSettings.json \
   transportlayer/tcp/MpTcpConnection.cc \
   ../../inet4.5/src/inet/networklayer/common/L3AddressResolver.h \
   ../../inet4.5/src/inet/networklayer/common/L3Address.h \
@@ -123,7 +123,7 @@
   transportlayer/tcp/../../common/DataSequenceNumberTag_m.h \
   transportlayer/tcp/MpTcp.h \
   transportlayer/tcp/../../../../tcpPaced/src/transportlayer/tcp/TcpPaced.h
-/Library/Developer/CommandLineTools/SDKs/MacOSX27.sdk/SDKSettings.json:
+/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/SDKSettings.json:
 ../../inet4.5/src/inet/networklayer/common/L3AddressResolver.h:
 ../../inet4.5/src/inet/networklayer/common/L3Address.h:
 ../../inet4.5/src/inet/linklayer/common/MacAddress.h:

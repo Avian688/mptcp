@@ -58,6 +58,9 @@ class INET_API MpTcpReno : public MpTcpFamily
     virtual void receivedDataAck(uint32_t firstSeqAcked) override;
 
     virtual void receivedDuplicateAck() override;
+
+  protected:
+    virtual void adjustCongestionWindowOnAck(bool cwndLimited);
 };
 
 } // namespace tcp
