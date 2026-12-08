@@ -1,0 +1,129 @@
+%description:
+Check release-mode SACK lookups and subflow FIN retransmission at the end of the scoreboard.
+
+%includes:
+#include "transportlayer/tcp/SubflowConnection.h"
+#include "inet/common/packet/chunk/ByteCountChunk.h"
+#include "inet/transportlayer/tcp/TcpSackRexmitQueue.h"
+#include "inet/transportlayer/tcp/TcpSendQueue.h"
+#include "inet/transportlayer/tcp/flavours/DumbTcp.h"
+
+%global:
+using namespace inet;
+using namespace inet::tcp;
+
+void require(bool condition, const char *message)
+{
+    if (!condition)
+        throw cRuntimeError("%s", message);
+}
+
+class RecoveryTestAlgorithm : public DumbTcp
+{
+  public:
+    uint32_t retransmitStart = 0;
+    uint32_t retransmitEnd = 0;
+    int timerRestarts = 0;
+
+    void ackSent() override {}
+    void restartRexmitTimer() override { ++timerRestarts; }
+    void segmentRetransmitted(uint32_t from, uint32_t to) override
+    {
+        retransmitStart = from;
+        retransmitEnd = to;
+    }
+};
+
+class RecoveryTestSubflow : public SubflowConnection
+{
+  public:
+    int finsSent = 0;
+
+    void prepare(uint32_t start, uint32_t fin)
+    {
+        paceMsg = new cMessage("pace");
+        throughputTimer = new cMessage("throughput");
+        retransmissionRateTimer = new cMessage("retransmission-rate");
+        rackTimer = new cMessage("rack");
+        state = new TcpStateVariables();
+        state->sack_enabled = true;
+        state->afterRto = true;
+        state->snd_mss = 1200;
+        state->snd_una = start;
+        state->snd_nxt = state->snd_max = fin + 1;
+        state->snd_fin_seq = fin;
+        state->send_fin = true;
+        tcpAlgorithm = new RecoveryTestAlgorithm();
+        sendQueue = new TcpSendQueue();
+        sendQueue->init(start);
+        auto *payload = new Packet("outstanding-payload");
+        payload->insertAtBack(makeShared<ByteCountChunk>(B(fin - start)));
+        sendQueue->enqueueAppData(payload);
+        rexmitQueue = new TcpSackRexmitQueue();
+        rexmitQueue->init(start);
+        rexmitQueue->enqueueSentData(start, fin);
+        rexmitQueue->rexmitMap.at(fin).sacked = true;
+    }
+
+    void acknowledgePayload()
+    {
+        state->snd_una = state->snd_fin_seq;
+        sendQueue->discardUpTo(state->snd_una);
+        rexmitQueue->discardUpTo(state->snd_una);
+    }
+    bool finishedRecovery() const { return !state->afterRto && state->snd_nxt == state->snd_max; }
+    const RecoveryTestAlgorithm& algorithm() const { return *static_cast<const RecoveryTestAlgorithm *>(tcpAlgorithm); }
+
+    unsigned short updateRcvWnd() override { return 4096; }
+    void sendToIP(Packet *packet, const Ptr<TcpHeader>& header) override
+    {
+        require(header->getFinBit() && header->getAckBit(), "Recovery did not send FIN+ACK");
+        require(header->getSequenceNo() == state->snd_fin_seq, "Recovery FIN used the wrong sequence");
+        require(packet->getDataLength() == B(0), "Standalone FIN carried payload");
+        ++finsSent;
+        delete packet;
+    }
+};
+
+%activity:
+for (bool updated : {false, true}) {
+    TcpSackRexmitQueue scoreboard;
+    scoreboard.setUpdatedSackEnabled(updated);
+    scoreboard.init(100);
+    uint32_t shift = 1200;
+    bool sacked = true, retransmitted = true, lost = true;
+    require(!scoreboard.checkSackBlockLost(100, shift, sacked, retransmitted, lost), "Empty scoreboard lookup succeeded");
+    require(shift == 0 && !sacked && !retransmitted && !lost, "Missing lookup kept stale outputs");
+    scoreboard.enqueueSentData(100, 1300);
+    scoreboard.enqueueSentData(1300, 2500);
+    shift = 1800;
+    require(scoreboard.checkSackBlockLost(700, shift, sacked, retransmitted, lost) && shift == 600,
+            "Lookup inside a region skipped the next scoreboard region");
+    require(!scoreboard.checkSackBlockLost(99, shift, sacked, retransmitted, lost), "Lookup before scoreboard succeeded");
+    require(!scoreboard.checkSackBlockLost(2500, shift, sacked, retransmitted, lost), "Exclusive end lookup succeeded");
+}
+
+TcpSackRexmitQueue wrapping;
+wrapping.init(UINT32_MAX - 99);
+wrapping.enqueueSentData(UINT32_MAX - 99, 100);
+uint32_t shift = 0;
+bool sacked, retransmitted, lost;
+require(wrapping.checkSackBlockLost(UINT32_MAX - 49, shift, sacked, retransmitted, lost) && shift == 150,
+        "Lookup failed inside a region that crosses sequence zero");
+
+RecoveryTestSubflow subflow;
+const uint32_t fin = 66'114'113;
+subflow.prepare(fin - 1200, fin);
+uint32_t selected = 0;
+require(!subflow.nextSeg(selected, false), "Recovery treated the FIN as a payload region");
+subflow.acknowledgePayload();
+require(subflow.nextSeg(selected, false) && selected == fin, "Recovery did not select the outstanding FIN");
+require(subflow.sendDataDuringLossRecovery(1200), "Recovery did not report sending the FIN");
+require(subflow.finsSent == 1 && subflow.finishedRecovery(), "FIN recovery did not advance the send cursor");
+require(subflow.algorithm().retransmitStart == fin && subflow.algorithm().retransmitEnd == fin + 1 &&
+        subflow.algorithm().timerRestarts == 1, "FIN recovery accounting is inconsistent");
+require(!subflow.nextSeg(selected, false), "Recovery selected the FIN again before a new RTO");
+EV << "Recovery FIN checks passed\n";
+
+%contains: stdout
+Recovery FIN checks passed

@@ -161,6 +161,7 @@ class SubflowConnection : public MpTcpConnectionBase
 
   protected:
     void verifySendQueueAssignment(uint32_t bytes, const char *origin);
+    bool hasOutstandingFinOnly() const;
     static simsignal_t subflowSendQueueBytesSignal;
     MpTcpConnection *metaConn = nullptr;  // Pointer to meta connection
     bool isMaster = false;                 // True for initial subflow

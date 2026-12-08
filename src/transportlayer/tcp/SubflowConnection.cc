@@ -1185,7 +1185,6 @@ bool SubflowConnection::sendDataDuringLossRecovery(uint32_t congestionWindow)
             return false;
         }
 
-        nextSegSelectedRetransmission = isRetransmission;
         uint32_t sentBytes = sendSegmentDuringLossRecoveryPhase(seqNum);
 
         if(sentBytes > 0){
@@ -1218,20 +1217,15 @@ bool SubflowConnection::nextSeg(uint32_t& seqNum, bool isRecovery)
     // transmitted, per the following rules:"
 
 
-    state->highRxt = rexmitQueue->getHighestRexmittedSeqNum();// not needed?
+    isRetransmission = nextSegSelectedRetransmission = false;
+    state->highRxt = rexmitQueue->getHighestRexmittedSeqNum();
     uint32_t highestSackedSeqNum = rexmitQueue->getHighestSackedSeqNum();
     // After an RTO, all pre-RTO outstanding data is eligible for repair.
     uint32_t retransmitSearchEnd = state->afterRto ? state->snd_max : highestSackedSeqNum;
-    uint32_t shift = state->snd_mss;
-    bool sacked = false; // required for rexmitQueue->checkSackBlock()
-    bool rexmitted = false; // required for rexmitQueue->checkSackBlock()
-    bool lost = false; // required for rexmitQueue->checkSackBlock()
-    //auto currIter = rexmitQueue->searchSackBlock(state->highRxt);
+    uint32_t shift;
+    bool sacked, rexmitted, lost;
     seqNum = 0;
 
-//    if (state->ts_enabled){
-//        shift -= B(TCP_OPTION_TS_SIZE).get();
-//    }
     // RFC 3517, page 5: "(1) If there exists a smallest unSACKed sequence number 'S2' that
     // meets the following three criteria for determining loss, the
     // sequence range of one segment of up to SMSS octets starting
@@ -1248,40 +1242,45 @@ bool SubflowConnection::nextSeg(uint32_t& seqNum, bool isRecovery)
     uint32_t seqPerRule3 = 0;
     bool isSeqPerRule3Valid = false;
 
-    for (uint32_t s2 = rexmitQueue->getBufferStartSeq();
-         seqLess(s2, state->snd_max) && seqLess(s2, retransmitSearchEnd);
+    const uint32_t scoreboardStart = rexmitQueue->getBufferStartSeq();
+    const uint32_t scoreboardEnd = rexmitQueue->getBufferEndSeq();
+    const uint32_t payloadEnd = sendQueue->getBufferEndSeq();
+    const uint32_t start = seqLess(scoreboardStart, state->snd_una) ? state->snd_una : scoreboardStart;
+    for (uint32_t s2 = start;
+         seqLess(s2, state->snd_max) && seqLess(s2, retransmitSearchEnd) &&
+                 seqLess(s2, scoreboardEnd) && seqLess(s2, payloadEnd);
          s2 += shift)
     {
-        //rexmitQueue->checkSackBlockIter(s2, shift, sacked, rexmitted, currIter);
-        rexmitQueue->checkSackBlockLost(s2, shift, sacked, rexmitted, lost);
+        if (!rexmitQueue->checkSackBlockLost(s2, shift, sacked, rexmitted, lost) ||
+                !seqLess(s2, s2 + shift))
+            break;
 
-        //EV_INFO << "checkSackBlockLost: s2: " << s2 << " shift: " << shift << " sacked: " << sacked << " rexmitted: " << rexmitted << " lost: " << lost << "\n";
         if (!sacked) {
-            //if (isLost(s2)) { // 1.a and 1.b are true, see above "for" statement
-            if(lost && !rexmitted) {
+            if (lost && !rexmitted) {
                 seqNum = s2;
-                isRetransmission = true;
+                isRetransmission = nextSegSelectedRetransmission = true;
                 return true;
             }
-            else if(seqPerRule3 == 0 && isRecovery)
-            {
+            if (!isSeqPerRule3Valid && isRecovery) {
                 isSeqPerRule3Valid = true;
                 seqPerRule3 = s2;
             }
-
-            //break; // !isLost(x) --> !isLost(x + d)
         }
     }
 
-    //rexmitQueue->checkSackBlockIsLost(state->highRxt, state->snd_max, highestSackedSeqNum);
+    // A standalone FIN consumes sequence space without a payload scoreboard entry.
+    if (state->afterRto && hasOutstandingFinOnly()) {
+        seqNum = state->snd_fin_seq;
+        isRetransmission = nextSegSelectedRetransmission = true;
+        return true;
+    }
+
     // RFC 3517, page 5: "(2) If no sequence number 'S2' per rule (1) exists but there
     // exists available unsent data and the receiver's advertised
     // window allows, the sequence range of one segment of up to SMSS
     // octets of previously unsent data starting with sequence number
     // HighData+1 MUST be returned."
     {
-        isRetransmission = false;
-
         uint32_t buffered = sendQueue->getBytesAvailable(state->snd_max);
         const uint32_t effectiveWin = state->snd_wnd > state->pipe ? state->snd_wnd - state->pipe : 0;
         if (effectiveWin >= state->snd_mss) {
@@ -1348,7 +1347,7 @@ bool SubflowConnection::nextSeg(uint32_t& seqNum, bool isRecovery)
         {
             EV_TRACE << "Using RFC 3517 NextSeg rule 3 at sequence "
                      << seqPerRule3 << "\n";
-            isRetransmission = true;
+            isRetransmission = nextSegSelectedRetransmission = true;
             seqNum = seqPerRule3;
             return true;
         }
@@ -1368,9 +1367,29 @@ bool SubflowConnection::nextSeg(uint32_t& seqNum, bool isRecovery)
     return false;
 }
 
+bool SubflowConnection::hasOutstandingFinOnly() const
+{
+    return state->send_fin && !state->fin_ack_rcvd && state->snd_una == state->snd_fin_seq &&
+            seqLess(state->snd_fin_seq, state->snd_max) && state->snd_fin_seq == sendQueue->getBufferEndSeq();
+}
+
 uint32_t SubflowConnection::sendSegmentDuringLossRecoveryPhase(uint32_t seqNum)
 {
     //ASSERT(state->sack_enabled && state->lossRecovery);
+
+    if (seqNum == state->snd_fin_seq && hasOutstandingFinOnly()) {
+        state->snd_nxt = seqNum;
+        const bool previousRexmit = state->rexmit;
+        state->rexmit = true;
+        sendFin();
+        state->rexmit = previousRexmit;
+        state->snd_nxt = seqNum + 1;
+        state->afterRto = false;
+        tcpAlgorithm->segmentRetransmitted(seqNum, state->snd_nxt);
+        tcpAlgorithm->restartRexmitTimer();
+        emit(unackedSignal, state->snd_max - state->snd_una);
+        return 1; // FIN consumes one sequence number, with no payload or DSS mapping.
+    }
 
     const bool isRetransmission = seqLess(seqNum, state->snd_max);
     const bool retransmitsHead = isRetransmission && rexmitQueue != nullptr &&
@@ -1379,7 +1398,7 @@ uint32_t SubflowConnection::sendSegmentDuringLossRecoveryPhase(uint32_t seqNum)
     const simtime_t rexmitTimerExpiry = preserveRexmitTimer ?
             getPacedAlgorithm()->getRexmitTimerExpiry() : SIMTIME_MAX;
 
-    // start sending from seqNum
+    const uint32_t previousSndNxt = state->snd_nxt;
     state->snd_nxt = seqNum;
 
     uint32_t old_highRxt = rexmitQueue->getHighestRexmittedSeqNum();
@@ -1388,12 +1407,11 @@ uint32_t SubflowConnection::sendSegmentDuringLossRecoveryPhase(uint32_t seqNum)
     // no need to check nagle - sending mss bytes
     uint32_t sentBytes = sendSegment(state->snd_mss);
 
-    uint32_t sentSeqNum = seqNum + sentBytes;
-
-    if (state->send_fin && sentSeqNum == state->snd_fin_seq)
-        sentSeqNum = sentSeqNum + 1;
-
-    ASSERT(seqLE(state->snd_nxt, sentSeqNum));
+    if (sentBytes == 0) {
+        state->snd_nxt = previousSndNxt;
+        return 0;
+    }
+    const uint32_t sentSeqNum = state->snd_nxt;
 
 
     // RFC 3517 page 8: "(C.2) If any of the data octets sent in (C.1) are below HighData,
@@ -1443,13 +1461,11 @@ uint32_t SubflowConnection::sendSegmentDuringLossRecoveryPhase(uint32_t seqNum)
     else // don't measure RTT for retransmitted packets
         tcpAlgorithm->dataSent(seqNum); // seqNum = old_snd_nxt
 
-    if (sentBytes > 0) {
-        if (retransmitsHead)
-            getPacedAlgorithm()->restartRexmitTimer();
-        else if (preserveRexmitTimer)
-            getPacedAlgorithm()->preserveRexmitTimerExpiry(rexmitTimerExpiry);
-        getPacedAlgorithm()->recoveryDataSent(sentBytes);
-    }
+    if (retransmitsHead)
+        getPacedAlgorithm()->restartRexmitTimer();
+    else if (preserveRexmitTimer)
+        getPacedAlgorithm()->preserveRexmitTimerExpiry(rexmitTimerExpiry);
+    getPacedAlgorithm()->recoveryDataSent(sentBytes);
 
     return sentBytes;
 }
