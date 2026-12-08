@@ -51,6 +51,10 @@ simple SubflowConnection extends TcpPacedConnection
         @signal[msendElapsed]; 
         @signal[mackElapsed];
         @signal[subflowSendQueueBytes](type=long; unit=B);
+        @signal[mpTcpDiagnosticState](type=long);
+        @signal[mpTcpDiagnosticSynTimer](type=long);
+        @signal[mpTcpDiagnosticPayloadBytes](type=long; unit=B);
+        @signal[mpTcpDiagnosticRetransmitBytes](type=long; unit=B);
         @statistic[subflowSendQueueBytes](title="Subflow send queue bytes awaiting first transmission"; record=vector; unit=B; interpolationmode=sample-hold);
         
         @statistic[throughput](record=vector; interpolationmode=sample-hold);

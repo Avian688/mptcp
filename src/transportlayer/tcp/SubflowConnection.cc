@@ -33,6 +33,10 @@ simsignal_t SubflowConnection::subflowSendQueueBytesSignal = registerSignal("sub
 
 namespace {
 constexpr uint32_t DEFAULT_MPTCP_SEND_QUEUE_LIMIT = 4U * 1024U * 1024U;
+const simsignal_t diagnosticStateSignal = cComponent::registerSignal("mpTcpDiagnosticState");
+const simsignal_t diagnosticSynTimerSignal = cComponent::registerSignal("mpTcpDiagnosticSynTimer");
+const simsignal_t diagnosticPayloadSignal = cComponent::registerSignal("mpTcpDiagnosticPayloadBytes");
+const simsignal_t diagnosticRetransmitSignal = cComponent::registerSignal("mpTcpDiagnosticRetransmitBytes");
 }
 
 SubflowConnection::SubflowConnection()
@@ -526,10 +530,21 @@ bool SubflowConnection::performStateTransition(const TcpEventCode& event)
         EV_DETAIL << "Staying in state: " << stateName(fsm.getState()) << " (event was: " << eventName(event) << ")\n";
     }
 
-    if (oldState != fsm.getState() && metaConn != nullptr)
-        metaConn->subflowStateChange(this, event, oldState, fsm.getState());
+    if (oldState != fsm.getState()) {
+        if (mayHaveListeners(diagnosticStateSignal))
+            emit(diagnosticStateSignal, static_cast<intval_t>(oldState));
+        if (metaConn != nullptr)
+            metaConn->subflowStateChange(this, event, oldState, fsm.getState());
+    }
 
     return fsm.getState() != TCP_S_CLOSED;
+}
+
+bool SubflowConnection::processTimer(cMessage *message)
+{
+    if (message == synRexmitTimer && mayHaveListeners(diagnosticSynTimerSignal))
+        emit(diagnosticSynTimerSignal, static_cast<intval_t>(state->syn_rexmit_count + 1));
+    return TcpPacedConnection::processTimer(message);
 }
 
 TcpEventCode SubflowConnection::process_RCV_SEGMENT(Packet *tcpSegment, const Ptr<const TcpHeader>& tcpHeader, L3Address src, L3Address dest)
@@ -696,6 +711,11 @@ uint32_t SubflowConnection::sendSegment(uint32_t bytes)
 
     // send it
     sendToIP(tcpSegment, tcpHeader);
+    if (mayHaveListeners(diagnosticPayloadSignal)) {
+        emit(diagnosticPayloadSignal, static_cast<intval_t>(sentBytes));
+        if (seqLess(old_snd_nxt, state->snd_max))
+            emit(diagnosticRetransmitSignal, static_cast<intval_t>(std::min(sentBytes, state->snd_max - old_snd_nxt)));
+    }
 
     // let application fill queue again, if there is space
     const uint32_t alreadyQueued = sendQueue->getBytesAvailable(sendQueue->getBufferStartSeq());

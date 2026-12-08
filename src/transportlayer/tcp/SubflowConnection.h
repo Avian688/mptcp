@@ -78,6 +78,7 @@ class SubflowConnection : public MpTcpConnectionBase
 
     /** Outgoing data transmission from the subflow. */
     virtual uint32_t sendSegment(uint32_t bytes) override;
+    virtual bool processTimer(omnetpp::cMessage *message) override;
 
     virtual void retransmitOneSegment(bool calledAtRto) override;
 
