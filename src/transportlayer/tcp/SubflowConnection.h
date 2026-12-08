@@ -175,6 +175,9 @@ class SubflowConnection : public MpTcpConnectionBase
     std::map<uint32_t, DsnMapping> sentDsnMapping;
     std::map<uint32_t, DsnMapping> receivedDsnMapping;
     std::map<uint32_t, DsnMapping> pendingDsnMapping;
+    // With SACK disabled there is no per-range scoreboard. Time one original send.
+    uint32_t rttProbeSeq = 0;
+    uint32_t rttProbeTimestamp = 0;
     simtime_t schedulerHandshakeTransmitTime = SIMTIME_ZERO;
     simtime_t schedulerHandshakeRtt = SIMTIME_ZERO;
     bool schedulerHandshakeTransmitTimeValid = false;
@@ -198,6 +201,8 @@ class SubflowConnection : public MpTcpConnectionBase
     virtual TcpEventCode processSegment1stThru8th(Packet *tcpSegment, const Ptr<const TcpHeader>& tcpHeader) override;
 
     virtual bool processAckInEstabEtc(Packet *tcpSegment, const Ptr<const TcpHeader>& tcpHeader) override;
+
+    void samplePayloadRtt(const Ptr<const TcpHeader>& tcpHeader, uint32_t firstSeq, uint32_t endSeq);
 
     virtual void updateAckTelemetry(const Ptr<const TcpHeader>& tcpHeader) {}
 

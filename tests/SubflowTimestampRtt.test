@@ -1,0 +1,147 @@
+%description:
+Reject stale and ambiguous TCP timestamp echoes while retiring newly acknowledged MPTCP payload.
+
+%includes:
+#include "transportlayer/tcp/SubflowConnection.h"
+#include "transportlayer/tcp/flavours/MpTcpReno.h"
+#include "inet/common/packet/chunk/ByteCountChunk.h"
+#include "inet/transportlayer/tcp/TcpSackRexmitQueue.h"
+#include "inet/transportlayer/tcp/TcpSendQueue.h"
+
+%global:
+using namespace inet;
+using namespace inet::tcp;
+
+namespace {
+void require(bool condition, const char *message)
+{
+    if (!condition)
+        throw cRuntimeError("%s", message);
+}
+
+class TimestampTestAlgorithm : public MpTcpReno
+{
+  public:
+    int samples = 0;
+    int dataAcks = 0;
+    simtime_t lastSample;
+
+    void setInitialRtt(simtime_t rtt) { state->srtt = rtt; }
+    simtime_t smoothedRtt() const { return state->srtt; }
+    void receivedDataAck(uint32_t) override { ++dataAcks; }
+
+  protected:
+    void rttMeasurementComplete(simtime_t sent, simtime_t acked) override
+    {
+        ++samples;
+        lastSample = acked - sent;
+        MpTcpReno::rttMeasurementComplete(sent, acked);
+    }
+};
+
+class TimestampTestSubflow : public SubflowConnection
+{
+  public:
+    static constexpr uint32_t start = 1000;
+    static constexpr uint32_t end = start + 1200;
+
+    void prepare(bool sameTick = false)
+    {
+        auto *algorithm = new TimestampTestAlgorithm();
+        algorithm->setConnection(this);
+        tcpAlgorithm = algorithm;
+        state = algorithm->getStateVariables();
+        state->sack_enabled = state->ts_enabled = true;
+        algorithm->setInitialRtt(SimTime(40, SIMTIME_MS));
+        state->snd_una = start;
+        state->snd_nxt = state->snd_max = end + 1;
+        state->send_fin = true;
+        state->snd_fin_seq = end;
+        state->snd_mss = 1200;
+        rack_enabled = fack_enabled = false;
+        m_delivered = m_bytesInFlight = m_appLimited = 0;
+        FSM_Goto(fsm, TCP_S_LAST_ACK);
+
+        sendQueue = new TcpSendQueue();
+        sendQueue->init(start);
+        auto *payload = new Packet("outstanding-payload");
+        payload->insertAtBack(makeShared<ByteCountChunk>(B(end - start)));
+        sendQueue->enqueueAppData(payload);
+        rexmitQueue = new TcpSackRexmitQueue();
+        rexmitQueue->init(start);
+        rexmitQueue->enqueueSentData(start, end, sameTick ? 255046 : 254996);
+        rexmitQueue->enqueueSentData(start, end, 255046);
+    }
+
+    void acknowledge(uint32_t ackNo, uint32_t echo)
+    {
+        auto ack = makeShared<TcpHeader>();
+        ack->setAckBit(true);
+        ack->setAckNo(ackNo);
+        auto *option = new TcpOptionTimestamp();
+        option->setEchoedTimestamp(echo);
+        ack->appendHeaderOption(option);
+        ack->setChunkLength(TCP_MIN_HEADER_LENGTH + B(12));
+        ack->setHeaderLength(ack->getChunkLength());
+        Packet packet("ACK");
+        packet.insertAtBack(ack);
+        require(processAckInEstabEtc(&packet, ack), "Advancing ACK was rejected");
+    }
+
+    bool payloadRetired() const
+    {
+        return state->snd_una == end && sendQueue->getBufferStartSeq() == end &&
+                rexmitQueue->rexmitMap.empty() && algorithm().dataAcks == 1;
+    }
+
+    const TimestampTestAlgorithm& algorithm() const { return *static_cast<TimestampTestAlgorithm *>(tcpAlgorithm); }
+    bool finAcknowledged() const { return state->snd_una == end + 1 && state->fin_ack_rcvd; }
+    bool sendPendingData() override { return false; }
+};
+} // namespace
+
+%activity:
+wait(SimTime(255096, SIMTIME_MS));
+for (uint32_t echo : {211776U, 254996U, 255046U}) {
+    TimestampTestSubflow subflow;
+    subflow.prepare();
+    subflow.acknowledge(subflow.end, echo);
+    require(subflow.payloadRetired(), "ACK did not retire payload from both queues");
+    if (echo == 255046) {
+        require(subflow.algorithm().samples == 1 && subflow.algorithm().lastSample == SimTime(50, SIMTIME_MS),
+                "Latest transmission did not provide a 50 ms RTT sample");
+        require(subflow.algorithm().smoothedRtt() > SimTime(40, SIMTIME_MS), "Valid RTT did not update SRTT");
+    }
+    else {
+        require(subflow.algorithm().samples == 0 && subflow.algorithm().smoothedRtt() == SimTime(40, SIMTIME_MS),
+                "Stale echo updated SRTT");
+    }
+    subflow.acknowledge(subflow.end + 1, 255046);
+    require(subflow.finAcknowledged() && subflow.algorithm().samples == int(echo == 255046),
+            "FIN-only ACK updated RTT or failed to acknowledge the FIN");
+}
+
+TimestampTestSubflow ambiguous;
+ambiguous.prepare(true);
+ambiguous.acknowledge(ambiguous.end, 255046);
+require(ambiguous.payloadRetired() && ambiguous.algorithm().samples == 0,
+        "Two attempts sharing one timestamp tick produced an RTT sample");
+
+for (bool updated : {false, true}) {
+    TcpSackRexmitQueue scoreboard;
+    scoreboard.setUpdatedSackEnabled(updated);
+    scoreboard.init(100);
+    scoreboard.enqueueSentData(100, 200, 254996);
+    scoreboard.enqueueSentData(200, 300, 255000);
+    scoreboard.enqueueSentData(150, 250, 255046);
+    require(scoreboard.matchesPayloadRttTimestamp(100, 150, 254996) &&
+            scoreboard.matchesPayloadRttTimestamp(250, 300, 255000), "Partial retransmission changed untouched ranges");
+    require(!scoreboard.matchesPayloadRttTimestamp(150, 250, 254996) &&
+            !scoreboard.matchesPayloadRttTimestamp(150, 250, 255000) &&
+            scoreboard.matchesPayloadRttTimestamp(150, 200, 255046) &&
+            scoreboard.matchesPayloadRttTimestamp(200, 250, 255046), "Partial retransmission was not attributed across both regions");
+}
+EV << "Subflow timestamp RTT checks passed\n";
+
+%contains: stdout
+Subflow timestamp RTT checks passed

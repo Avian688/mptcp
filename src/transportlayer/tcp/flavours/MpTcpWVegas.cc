@@ -65,15 +65,12 @@ void MpTcpWVegas::rttMeasurementComplete(simtime_t tSent, simtime_t tAcked)
     simtime_t rtt = tAcked - tSent;
     if (state->ts_enabled && state->sack_enabled) {
         auto *rexmitQueue = conn->getRexmitQueue();
-        if (rexmitQueue->isUpdatedSackEnabled()) {
-            // The timestamp callback runs before the ACK removes this region.
-            // Prefer its send time to the millisecond-resolution TCP timestamp.
-            if (!rexmitQueue->findRegion(state->snd_una))
-                return;
+        if (rexmitQueue->isUpdatedSackEnabled() && rexmitQueue->findRegion(state->snd_una)) {
             const auto& segment = rexmitQueue->getRegion(state->snd_una);
-            if (segment.everRetransmitted || segment.m_deliveredTime == SIMTIME_MAX)
-                return;
-            if (segment.m_txInFlight > 0)
+            // Refine the accepted timestamp only if this region carries the
+            // same original transmission. A cumulative ACK can cover others.
+            if (!segment.everRetransmitted && segment.m_txInFlight > 0 &&
+                    segment.m_lastSentTime.inUnit(SIMTIME_MS) == tSent.inUnit(SIMTIME_MS))
                 rtt = simTime() - segment.m_lastSentTime;
         }
     }

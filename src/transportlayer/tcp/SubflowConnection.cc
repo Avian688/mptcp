@@ -72,6 +72,7 @@ void SubflowConnection::initSubflowConnection(Tcp *mod, int socketId, MpTcpConne
 void SubflowConnection::initConnection(TcpOpenCommand *openCmd)
 {
     MpTcpConnectionBase::initConnection(openCmd);
+    rttProbeTimestamp = 0;
     emit(subflowSendQueueBytesSignal, 0L);
 }
 
@@ -685,13 +686,22 @@ uint32_t SubflowConnection::sendSegment(uint32_t bytes)
         state->snd_nxt = state->snd_fin_seq + 1;
     }
 
-    // if sack_enabled copy region of tcpHeader to rexmitQueue
+    const uint32_t timestamp = state->ts_enabled ? getTSval(tmpTcpHeader) : 0;
     if (state->sack_enabled){
-        rexmitQueue->enqueueSentData(old_snd_nxt, state->snd_nxt);
+        rexmitQueue->enqueueSentData(old_snd_nxt, state->snd_nxt, timestamp);
         if ((pace || rack_enabled) && rexmitQueue->isUpdatedSackEnabled()) {
             rexmitQueue->skbSent(state->snd_nxt, m_firstSentTime, simTime(), m_deliveredTime,
                     m_bytesInFlight + sentBytes, false, m_delivered, m_appLimited);
         }
+    }
+    else if (state->ts_enabled) {
+        if (isFirstTransmission && rttProbeTimestamp == 0) {
+            rttProbeSeq = old_snd_nxt;
+            rttProbeTimestamp = timestamp;
+        }
+        else if (!isFirstTransmission && seqLE(old_snd_nxt, rttProbeSeq) &&
+                seqLess(rttProbeSeq, old_snd_nxt + sentBytes))
+            rttProbeTimestamp = 0;
     }
 
     // add header options and update header length (from tcpseg_temp)
@@ -2100,6 +2110,26 @@ TcpEventCode SubflowConnection::processSegment1stThru8th(Packet *tcpSegment, con
     return event;
 }
 
+void SubflowConnection::samplePayloadRtt(const Ptr<const TcpHeader>& tcpHeader, uint32_t firstSeq, uint32_t endSeq)
+{
+    if (!state->ts_enabled || !seqLess(firstSeq, endSeq))
+        return;
+
+    const uint32_t echo = getTSecr(tcpHeader);
+    bool matched = false;
+    if (state->sack_enabled)
+        matched = rexmitQueue->matchesPayloadRttTimestamp(firstSeq, endSeq, echo);
+    else if (rttProbeTimestamp != 0 && seqLE(firstSeq, rttProbeSeq) && seqLess(rttProbeSeq, endSeq)) {
+        matched = echo == rttProbeTimestamp;
+        rttProbeTimestamp = 0;
+    }
+
+    // The inherited estimator subtracts absolute millisecond timestamps.
+    // Wait for a new send if the timestamp clock wrapped during this probe.
+    if (matched && echo < convertSimtimeToTS(simTime()))
+        tcpAlgorithm->rttMeasurementCompleteUsingTS(echo);
+}
+
 bool SubflowConnection::processAckInEstabEtc(Packet *tcpSegment, const Ptr<const TcpHeader>& tcpHeader)
 {
     EV_DETAIL << "Processing ACK in a data transfer state\n";
@@ -2250,17 +2280,7 @@ bool SubflowConnection::processAckInEstabEtc(Packet *tcpSegment, const Ptr<const
         if (seqLess(state->snd_nxt, state->snd_una))
             state->snd_nxt = state->snd_una;
 
-        // RFC 1323, page 36:
-        // "If SND.UNA < SEG.ACK =< SND.NXT then, set SND.UNA <- SEG.ACK.
-        // Also compute a new estimate of round-trip time.  If Snd.TS.OK
-        // bit is on, use my.TSclock - SEG.TSecr; otherwise use the
-        // elapsed time since the first segment in the retransmission
-        // queue was sent.  Any segments on the retransmission queue
-        // which are thereby entirely acknowledged."
         updateAckTelemetry(tcpHeader);
-        if (state->ts_enabled)
-            tcpAlgorithm->rttMeasurementCompleteUsingTS(getTSecr(tcpHeader));
-        // Note: If TS is disabled the RTT measurement is completed in TcpBaseAlg::receivedDataAck()
 
         uint32_t discardUpToSeq = state->snd_una;
         // our FIN acked?
@@ -2270,6 +2290,10 @@ bool SubflowConnection::processAckInEstabEtc(Packet *tcpSegment, const Ptr<const
             state->fin_ack_rcvd = true;
             discardUpToSeq--; // the FIN sequence number is not real data
         }
+
+        // Validate TSecr against the new payload range while the send history
+        // is still intact. Without timestamps TcpBaseAlg samples as usual.
+        samplePayloadRtt(tcpHeader, old_snd_una, discardUpToSeq);
 
         if (rack_enabled)
         {
