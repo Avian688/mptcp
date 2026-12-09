@@ -2186,6 +2186,9 @@ void MpTcpConnection::initConnection(TcpOpenCommand *openCmd)
     metaRexmitTimer = new cMessage("MPTCP-META-REXMIT");
     metaRemovalTimer = new cMessage("MPTCP-META-REMOVE");
     packetScheduler = createPacketScheduler(par("schedulerMode").stringValue());
+    static const simsignal_t signal = registerSignal("mpTcpSchedulerSelected");
+    if (hasListeners(signal))
+        emit(signal, packetScheduler->getSchedulingMode().c_str());
     flowScheduler.setConnection(this);
     flowScheduler.initialize(
         par("numberOfSubflows").intValue(),

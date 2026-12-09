@@ -37,10 +37,11 @@ void MpTcpPacketScheduler::setConnection(MpTcpConnection *connection)
 
 void MpTcpPacketScheduler::setSchedulingMode(const char *mode)
 {
-    schedulingMode = mode != nullptr ? mode : "default";
-    if (schedulingMode != "lowestRtt" && schedulingMode != "directPull" &&
-            schedulingMode != "defaultCwnd")
-        schedulingMode = "default";
+    const std::string requested = mode != nullptr ? mode : "default";
+    if (requested != "default" && requested != "defaultCwnd" &&
+            requested != "lowestRtt" && requested != "directPull")
+        throw cRuntimeError("Unknown MPTCP scheduler mode '%s'", requested.c_str());
+    schedulingMode = requested;
 
     lastSubflow = nullptr;
     remainingBurstBytes = 0;

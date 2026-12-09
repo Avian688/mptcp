@@ -42,6 +42,8 @@ class MpTcpPacketScheduler
 
     void setSchedulingMode(const char *mode);
 
+    const std::string& getSchedulingMode() const { return schedulingMode; }
+
     bool usesDirectPullMode() const;
 
     bool usesLowestRttScheduling() const;

@@ -27,6 +27,7 @@ simple MpTcpConnection extends TcpPacedConnection
         string schedulerMode = default("default"); // default, defaultCwnd, lowestRtt, directPull
         string subflowStartTimes = default("");
 
+        @signal[mpTcpSchedulerSelected](type=string);
         @signal[holBlockedBytes];
         @statistic[holBlockedBytes](record=vector; interpolationmode=sample-hold);
         @signal[metaExpectedDsn];      // next meta-level DSN the receiver is waiting for
