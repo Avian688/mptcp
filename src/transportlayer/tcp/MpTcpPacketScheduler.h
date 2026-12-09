@@ -68,6 +68,9 @@ class MpTcpPacketScheduler
 
     SubflowConnection *selectCwndBoundedSubflow(uint32_t bytes);
 
+    // Opt-in schedulers can redirect an admissible defaultCwnd selection.
+    virtual SubflowConnection *redirectCwndBoundedSubflow(SubflowConnection *preferred, uint32_t bytes);
+
     SubflowConnection *scheduleLowestRtt(SubflowConnection *requester, uint32_t bytes);
 
     double getAveragePacingRate(SubflowConnection *subflow);

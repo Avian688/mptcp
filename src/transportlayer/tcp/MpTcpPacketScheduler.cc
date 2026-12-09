@@ -295,8 +295,15 @@ SubflowConnection *MpTcpPacketScheduler::selectCwndBoundedSubflow(uint32_t bytes
     // In-flight data consumes write memory, not the unsent cwnd allowance.
     if (lastSubflow != nullptr && remainingBurstBytes >= bytes &&
             lastSubflow->isActiveForDefaultScheduler() &&
-            getBoundedAssignmentSpace(lastSubflow, bytes) >= bytes)
-        return lastSubflow;
+            getBoundedAssignmentSpace(lastSubflow, bytes) >= bytes) {
+        auto *selected = redirectCwndBoundedSubflow(lastSubflow, bytes);
+        if (selected != lastSubflow) {
+            startBurst(selected, selected->getSchedulerQueuedBytes(),
+                    selected->getSchedulerPacingRateBytesPerSecond(), bytes);
+            skippedCwndBursts[selected] = 0;
+        }
+        return selected;
+    }
 
     SubflowConnection *bestSubflow = nullptr;
     SubflowConnection *overdueSubflow = nullptr;
@@ -339,29 +346,35 @@ SubflowConnection *MpTcpPacketScheduler::selectCwndBoundedSubflow(uint32_t bytes
     if (overdueSubflow != nullptr)
         bestSubflow = overdueSubflow;
 
+    auto *selected = redirectCwndBoundedSubflow(bestSubflow, bytes);
     // Never require a full default-size burst: even a one-MSS window remains
     // usable. Round down to whole scheduling segments so a soft burst tail
     // cannot cross the cap. A permitted short final segment uses its own size.
     uint32_t burstLimit = std::min(std::max(DEFAULT_SEND_BURST_SIZE, bytes),
-            getBoundedAssignmentSpace(bestSubflow, bytes));
+            getBoundedAssignmentSpace(selected, bytes));
     burstLimit -= burstLimit % bytes;
-    if (overdueSubflow != nullptr)
+    if (overdueSubflow != nullptr || selected != bestSubflow)
         burstLimit = bytes;
-    startBurst(bestSubflow, bestSubflow->getSchedulerQueuedBytes(),
-            bestSubflow->getSchedulerPacingRateBytesPerSecond(), burstLimit);
+    startBurst(selected, selected->getSchedulerQueuedBytes(),
+            selected->getSchedulerPacingRateBytesPerSecond(), burstLimit);
 
     for (SubflowConnection *subflow : eligible) {
         uint32_t& skipped = skippedCwndBursts[subflow];
-        if (subflow == bestSubflow)
+        if (subflow == selected)
             skipped = 0;
         else if (skipped < std::numeric_limits<uint32_t>::max())
             ++skipped;
     }
 
-    EV_INFO << "MPTCP " << schedulingMode << " scheduler selected subflow " << bestSubflow->getSocketId()
+    EV_INFO << "MPTCP " << schedulingMode << " scheduler selected subflow " << selected->getSocketId()
             << " with burst=" << remainingBurstBytes
             << " bytes, fairness turn=" << (overdueSubflow != nullptr) << "\n";
-    return bestSubflow;
+    return selected;
+}
+
+SubflowConnection *MpTcpPacketScheduler::redirectCwndBoundedSubflow(SubflowConnection *preferred, uint32_t)
+{
+    return preferred;
 }
 
 double MpTcpPacketScheduler::getAveragePacingRate(SubflowConnection *subflow)
