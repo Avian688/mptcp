@@ -232,6 +232,28 @@ void MpTcpConnection::subflowStateChange(SubflowConnection *subflowConn, const T
         return;
     }
 
+    // A managed subflow has no application socket. Its sendToApp() discards
+    // the TCP timeout/reset, and mirroring the FSM event alone would produce
+    // only CLOSED (or no indication at all for retransmission exhaustion).
+    // Only the master can fail the application connection. A passive timeout
+    // returning to LISTEN is still recoverable for a reusable listener.
+    const bool master = subflowConn && subflowConn->getIsMaster();
+    const bool expiredListener = master && oldState == TCP_S_SYN_RCVD && newState == TCP_S_LISTEN &&
+            event == TCP_E_TIMEOUT_CONN_ESTAB && !state->fork && tcpMain->par("independentAppConnections").boolValue();
+    const bool timedOut = event == TCP_E_TIMEOUT_CONN_ESTAB || event == TCP_E_ABORT;
+    const bool reset = event == TCP_E_RCV_RST || event == TCP_E_RCV_UNEXP_SYN;
+    if (expiredListener || (master && newState == TCP_S_CLOSED && (timedOut || reset))) {
+        if (newState == TCP_S_CLOSED)
+            removeSubflow(subflowConn);
+        sendIndicationToApp(timedOut ? TCP_I_TIMED_OUT : TCP_I_CONNECTION_RESET);
+        // ABORT suppresses the extra CLOSED indication. Defer group deletion
+        // until the subflow has returned from its own state transition.
+        performStateTransition(TCP_E_ABORT);
+        scheduleMetaRemoval();
+        prepareForRemoval();
+        return;
+    }
+
     if (subflowConn != nullptr && subflowConn->getIsMaster() && newState == TCP_S_CLOSED)
         closeSubflows(subflowConn);
 

@@ -48,6 +48,12 @@ void MpTcp::handleUpperCommand(cMessage *msg)
     TcpConnection *conn = findConnForApp(socketId);
 
     if (!conn) {
+        // A paired workload socket may abort just as its own timeout
+        // removes the connection. Never create a new meta socket to abort.
+        if (msg->getKind() == TCP_C_ABORT || msg->getKind() == TCP_C_DESTROY) {
+            delete msg;
+            return;
+        }
         if (!baseConnectionStarted || par("independentAppConnections").boolValue()) {
             conn = createConnection(socketId); //Creating Meta Socket
         }
